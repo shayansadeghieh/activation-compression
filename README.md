@@ -2,7 +2,7 @@
 
 As GPT-2 reads text, each layer produces numbers called **activations**. Can we store those numbers in less space and still recover every bit exactly?
 
-[GPT-2 heatmap](#how-to-read-the-heatmap) · [Pythia training checkpoints](#how-compression-changes-during-training) · [Reproduce](#reproduce)
+[GPT-2 heatmap](#how-to-read-the-heatmap) · [Pythia steps 0–143,000](#how-compression-changes-during-training) · [Reproduce](#reproduce)
 
 ## Start with the signs
 
@@ -70,7 +70,7 @@ Darker blue means more compression. Each ratio is **original bytes ÷ compressed
 
 We gave six snapshots of [Pythia-410M](https://huggingface.co/EleutherAI/pythia-410m) exactly the same 2,048 tokens. [Step 0](https://huggingface.co/EleutherAI/pythia-410m/tree/step0) is the model before its first training update. Each snapshot produced **96 MiB** of BF16 activations across 24 blocks. How much of that space could we save without losing a single bit?
 
-![Six heatmaps of Pythia-410M. Exponent bits compress well before training and at step 1,000. Savings drop at step 32,000, especially in later blocks, and then partly recover.](results/pythia_heatmap.png)
+![Six heatmaps of Pythia-410M. Exponent bits compress well before training and at step 1,000. Savings drop at step 32,000, especially in later blocks, and then partly recover.](https://raw.githubusercontent.com/shayansadeghieh/activation-compression/7ad2a33404ba4c50cff7d7310907f2ac75698538/results/pythia_heatmap.png)
 
 **The untrained model compressed best on this passage.** Reading left to right, savings fell from 35.8% before training to 31.8% at step 1,000 and 14.9% at step 32,000. They then rose at each sampled checkpoint, reaching 26.2% in the final model. These measurements cover one training run and one passage.
 
