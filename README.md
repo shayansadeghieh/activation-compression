@@ -1,6 +1,8 @@
-# GPT-2 activation compression
+# Activation compression in GPT-2 and Pythia
 
 As GPT-2 reads text, each layer produces numbers called **activations**. Can we store those numbers in less space and still recover every bit exactly?
+
+[GPT-2 heatmap](#how-to-read-the-heatmap) · [Pythia training checkpoints](#how-compression-changes-during-training) · [Reproduce](#reproduce)
 
 ## Start with the signs
 
@@ -64,7 +66,31 @@ Look at the first two cells in the top row.
 
 Darker blue means more compression. Each ratio is **original bytes ÷ compressed bytes**, so 2× means half the space. The colour scale is logarithmic. The [CSV](results/compression_ratios.csv) gives exact byte counts and unrounded ratios for all 192 cells.
 
-## Method
+## How compression changes during training
+
+We gave five snapshots of [Pythia-410M](https://huggingface.co/EleutherAI/pythia-410m) exactly the same 2,048 tokens. Each snapshot produced **96 MiB** of BF16 activations across 24 blocks. How much of that space could we save without losing a single bit?
+
+![Five heatmaps of Pythia-410M. Exponent bits compress well across nearly all blocks at step 1,000. Savings drop at step 32,000, especially in later blocks, and then partly recover.](results/pythia_heatmap.png)
+
+**Read left to right to follow training.** The first checkpoint saved 31.8% of the space. Savings fell to 14.9% at step 32,000, then rose at each remaining checkpoint to 26.2%. These are five snapshots of one training run on one passage.
+
+| Training step | Compressed size | Saved overall | Blocks 0–7 | Blocks 8–15 | Blocks 16–23 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 65.51 MiB | 31.8% | 31.8% | 31.7% | 31.7% |
+| 32,000 | 81.74 MiB | 14.9% | 24.8% | 16.0% | 3.8% |
+| 64,000 | 78.30 MiB | 18.4% | 27.2% | 21.3% | 6.8% |
+| 96,000 | 73.75 MiB | 23.2% | 30.1% | 28.0% | 11.4% |
+| 143,000 | 70.84 MiB | 26.2% | 30.9% | 31.0% | 16.7% |
+
+**Read top to bottom to follow the layers.** At step 1,000, the first and last eight blocks saved about the same amount. At step 32,000, the first eight still saved 24.8%, while the last eight saved just 3.8%. That gap narrowed but remained visible at the final checkpoint.
+
+**The exponent bits explain most of the change.** From step 32,000 to 143,000, the compressed data shrank by 11.43 million bytes. The eight exponent planes accounted for 11.30 million of those bytes, about 99% of the reduction.
+
+For a concrete example, look at **E7 in block 0 at step 1,000**. Every one of its 2,097,152 bits was zero. Imagine writing “repeat zero 2,097,152 times.” Zstandard stored that entire plane in just **26 bytes**, down from 262,144. The other 15 bits of each number could still vary.
+
+All five panels share a logarithmic colour scale. Ratios of 64× and above share the darkest shade. The [Pythia CSV](results/pythia_ratios.csv) retains all 1,920 ratios. Each percentage in the table uses the total bytes saved divided by the original bytes for the indicated blocks, including any planes that grew.
+
+## GPT-2 method
 
 1. Start at “Alice was beginning” in [the NLTK Gutenberg edition](https://github.com/nltk/nltk_data/blob/5f09e470fe339e1a119dd174ca284129a3c7a5bb/packages/corpora/gutenberg.zip) of Lewis Carroll’s *Alice’s Adventures in Wonderland*. Keep the first 2,048 GPT-2 tokens without adding special tokens.
 2. Run [GPT-2 Small](https://huggingface.co/openai-community/gpt2/tree/607a30d783dfa663caf39e06633721c8d4cfcd7e) in BF16 on Apple Silicon using PyTorch MPS. Each consecutive 1,024-token segment gets a separate forward pass with positions starting at zero and no key/value cache.
@@ -86,5 +112,11 @@ python experiment.py
 ```
 
 The script downloads the pinned text archive and uses the pinned Hugging Face checkpoint unless a local copy exists in `models/gpt2/`. It writes `results/heatmap.png` and `results/compression_ratios.csv`. The published run passed bit-for-bit reconstruction for all 12 blocks.
+
+### Pythia checkpoints
+
+Run `python pythia.py` in the same environment. The script loads one checkpoint at a time from the five pinned Hugging Face revisions, using `models/pythia-410m/<revision>/` if available locally. It writes `results/pythia_heatmap.png` and `results/pythia_ratios.csv`.
+
+Pythia uses its own tokenizer. We tokenize the same book opening once and reuse those IDs across all five checkpoints. Each run uses two independent 1,024-token passes and captures 1,024 values per token after each block, before final normalization. The BF16 transfer, packing, Zstandard level and reconstruction check are identical to the GPT-2 experiment. All 120 block outputs reconstructed exactly, and a second run produced an identical CSV.
 
 [MIT license](LICENSE)

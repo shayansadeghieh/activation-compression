@@ -20,40 +20,44 @@ PLANES = ["S"] + [f"E{i}" for i in range(7, -1, -1)] + [f"M{i}" for i in range(6
 RESULTS = Path("results")
 
 
-@torch.inference_mode()
-def capture():
-    if not torch.backends.mps.is_available():
-        raise RuntimeError("This experiment requires Apple Silicon with MPS and BF16 support.")
-    source = "models/gpt2" if Path("models/gpt2").is_dir() else "gpt2"
-    tokenizer = AutoTokenizer.from_pretrained(source, revision=REVISION)
+def input_tokens(source, revision):
+    tokenizer = AutoTokenizer.from_pretrained(source, revision=revision)
     with urlopen(CORPUS, timeout=60) as response, ZipFile(BytesIO(response.read())) as archive:
         text = archive.read("gutenberg/carroll-alice.txt").decode("ascii")
     text = text[text.index("Alice was beginning"):]
-    tokens = tokenizer(
+    return tokenizer(
         text, add_special_tokens=False, truncation=True, max_length=2048, return_tensors="pt"
     ).input_ids
 
-    model = GPT2Model.from_pretrained(
-        source, revision=REVISION, dtype=torch.bfloat16, attn_implementation="eager"
-    ).to("mps").eval()
-    outputs = {block: [] for block in model.h}
 
-    # The last block's hook runs before GPT-2 applies ln_f.
+@torch.inference_mode()
+def capture(model, blocks, tokens):
+    if not torch.backends.mps.is_available():
+        raise RuntimeError("This experiment requires Apple Silicon with MPS and BF16 support.")
+    if tokens.shape != (1, 2048):
+        raise ValueError("Expected exactly 2,048 tokens")
+    model.to("mps").eval()
+    outputs = {block: [] for block in blocks}
+
+    # Capture the final block before the model applies its last layer norm.
     def save(block, inputs, output):
         residual = output[0]
         if residual.dtype != torch.bfloat16 or residual.device.type != "mps":
             raise RuntimeError("Expected BF16 residuals on MPS")
         outputs[block].append(residual.cpu())
 
-    for block in model.h:
-        block.register_forward_hook(save)
-    for batch in tokens.split(1024, dim=1):
-        model(batch.to("mps"), use_cache=False)
+    hooks = [block.register_forward_hook(save) for block in blocks]
+    try:
+        for batch in tokens.split(1024, dim=1):
+            model(batch.to("mps"), use_cache=False)
+    finally:
+        for hook in hooks:
+            hook.remove()
     return [torch.cat(parts) for parts in outputs.values()]
 
 
-def measure(residual):
-    if residual.shape != (2, 1024, 768) or not torch.isfinite(residual).all():
+def measure(residual, width):
+    if residual.shape != (2, 1024, width) or not torch.isfinite(residual).all():
         raise ValueError("Invalid residual stream")
     # Reinterpret the BF16 storage without a numerical conversion.
     words = residual.contiguous().view(torch.uint16).numpy().ravel()
@@ -112,7 +116,12 @@ def plot(ratios):
 
 
 def main():
-    sizes = [measure(residual) for residual in capture()]
+    source = "models/gpt2" if Path("models/gpt2").is_dir() else "gpt2"
+    tokens = input_tokens(source, REVISION)
+    model = GPT2Model.from_pretrained(
+        source, revision=REVISION, dtype=torch.bfloat16, attn_implementation="eager"
+    )
+    sizes = [measure(residual, 768) for residual in capture(model, model.h, tokens)]
     if len(sizes) != 12:
         raise ValueError("Expected all 12 transformer blocks")
     RESULTS.mkdir(exist_ok=True)
