@@ -36,19 +36,26 @@ def checkpoint(step, tokens):
     model = GPTNeoXModel.from_pretrained(
         source(rev), revision=rev, dtype=torch.bfloat16, attn_implementation="eager"
     )
-    layers = capture(model, model.layers, tokens)
+    return measure_layers(step, capture(model, model.layers, tokens))
+
+
+def measure_layers(step, layers, predict=None):
+    """Predict using only decoded history. Delta encoding copies the preceding block."""
     if len(layers) != 24:
         raise ValueError("Expected 24 Pythia blocks")
 
     compressor = zstd.ZstdCompressor(level=3)
     decoder = zstd.ZstdDecompressor()
-    previous = None
+    previous = older = None
     sizes = np.empty((24, 16), dtype=np.int64)
     for block, layer in enumerate(layers):
         if layer.shape != (2, 1024, 1024) or not torch.isfinite(layer).all():
             raise ValueError("Invalid residual stream")
         words = layer.contiguous().view(torch.uint16).numpy().ravel()
-        codes = words if block == 0 else encode(words, previous)
+        guess = previous
+        if block and predict is not None:
+            guess = predict(block, previous, older)
+        codes = words if block == 0 else encode(words, guess)
         restored = np.zeros_like(words)
         for i, bit in enumerate(range(15, -1, -1)):
             packed = np.packbits((codes >> bit) & 1, bitorder="big")
@@ -57,7 +64,7 @@ def checkpoint(step, tokens):
             unpacked = np.frombuffer(decoder.decompress(frame), dtype=np.uint8)
             restored |= np.unpackbits(unpacked, bitorder="big").astype(np.uint16) << bit
         # The decoder carries only its own reconstruction into the next block.
-        previous = restored if block == 0 else decode(restored, previous)
+        older, previous = previous, restored if block == 0 else decode(restored, guess)
         if not np.array_equal(previous, words):
             raise ValueError(f"Reconstruction failed at step {step}, block {block}")
     return sizes

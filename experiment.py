@@ -20,13 +20,13 @@ PLANES = ["S"] + [f"E{i}" for i in range(7, -1, -1)] + [f"M{i}" for i in range(6
 RESULTS = Path("results")
 
 
-def input_tokens(source, revision):
+def input_tokens(source, revision, length=2048):
     tokenizer = AutoTokenizer.from_pretrained(source, revision=revision)
     with urlopen(CORPUS, timeout=60) as response, ZipFile(BytesIO(response.read())) as archive:
         text = archive.read("gutenberg/carroll-alice.txt").decode("ascii")
     text = text[text.index("Alice was beginning"):]
     return tokenizer(
-        text, add_special_tokens=False, truncation=True, max_length=2048, return_tensors="pt"
+        text, add_special_tokens=False, truncation=True, max_length=length, return_tensors="pt"
     ).input_ids
 
 
