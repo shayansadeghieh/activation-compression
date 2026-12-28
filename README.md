@@ -1,17 +1,28 @@
 # Activation Compression
 
-Experiments with activation compression in [EleutherAI Pythia-410M](https://huggingface.co/EleutherAI/pythia-410m).
+Experiments with activation compression in [GPT-2](https://huggingface.co/openai-community/gpt2) (124M parameters).
 
 ## Local model
 
-The model weights and tokenizer live in `models/pythia-410m/`, which Git ignores.
-To download the step 143,000 checkpoint with the Hugging Face CLI, run this from the repository root.
+The model weights and tokenizer live in `models/gpt2/`, which Git ignores.
+To download the same checkpoint with the Hugging Face CLI, run this from the repository root.
 
 ```sh
-hf download EleutherAI/pythia-410m \
-  --revision bba6a464f54bbf08fc174cfb351d9794d58af21d \
-  --include 'model.safetensors' 'config.json' 'tokenizer*.json' 'special_tokens_map.json' \
-  --local-dir models/pythia-410m
+hf download openai-community/gpt2 \
+  --revision 607a30d783dfa663caf39e06633721c8d4cfcd7e \
+  --include 'model.safetensors' 'config.json' 'generation_config.json' \
+            'tokenizer.json' 'tokenizer_config.json' 'merges.txt' 'vocab.json' \
+  --local-dir models/gpt2
 ```
 
-The project uses the [MIT license](LICENSE). The model has its own license on the linked model card.
+With PyTorch and Transformers installed, you can load the local copy offline.
+
+```python
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+path = "models/gpt2"
+tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
+model = AutoModelForCausalLM.from_pretrained(path, local_files_only=True).eval()
+```
+
+The project uses the [MIT license](LICENSE). See the linked model card for GPT-2 licensing details.
