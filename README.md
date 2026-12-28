@@ -68,14 +68,15 @@ Darker blue means more compression. Each ratio is **original bytes ÷ compressed
 
 ## How compression changes during training
 
-We gave five snapshots of [Pythia-410M](https://huggingface.co/EleutherAI/pythia-410m) exactly the same 2,048 tokens. Each snapshot produced **96 MiB** of BF16 activations across 24 blocks. How much of that space could we save without losing a single bit?
+We gave six snapshots of [Pythia-410M](https://huggingface.co/EleutherAI/pythia-410m) exactly the same 2,048 tokens. [Step 0](https://huggingface.co/EleutherAI/pythia-410m/tree/step0) is the model before its first training update. Each snapshot produced **96 MiB** of BF16 activations across 24 blocks. How much of that space could we save without losing a single bit?
 
-![Five heatmaps of Pythia-410M. Exponent bits compress well across nearly all blocks at step 1,000. Savings drop at step 32,000, especially in later blocks, and then partly recover.](results/pythia_heatmap.png)
+![Six heatmaps of Pythia-410M. Exponent bits compress well before training and at step 1,000. Savings drop at step 32,000, especially in later blocks, and then partly recover.](results/pythia_heatmap.png)
 
-**Read left to right to follow training.** The first checkpoint saved 31.8% of the space. Savings fell to 14.9% at step 32,000, then rose at each remaining checkpoint to 26.2%. These are five snapshots of one training run on one passage.
+**The untrained model compressed best on this passage.** Reading left to right, savings fell from 35.8% before training to 31.8% at step 1,000 and 14.9% at step 32,000. They then rose at each sampled checkpoint, reaching 26.2% in the final model. These measurements cover one training run and one passage.
 
 | Training step | Compressed size | Saved overall | Blocks 0–7 | Blocks 8–15 | Blocks 16–23 |
 | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 61.66 MiB | 35.8% | 35.8% | 35.6% | 35.9% |
 | 1,000 | 65.51 MiB | 31.8% | 31.8% | 31.7% | 31.7% |
 | 32,000 | 81.74 MiB | 14.9% | 24.8% | 16.0% | 3.8% |
 | 64,000 | 78.30 MiB | 18.4% | 27.2% | 21.3% | 6.8% |
@@ -84,11 +85,13 @@ We gave five snapshots of [Pythia-410M](https://huggingface.co/EleutherAI/pythia
 
 **Read top to bottom to follow the layers.** At step 1,000, the first and last eight blocks saved about the same amount. At step 32,000, the first eight still saved 24.8%, while the last eight saved just 3.8%. That gap narrowed but remained visible at the final checkpoint.
 
-**The exponent bits explain most of the change.** From step 32,000 to 143,000, the compressed data shrank by 11.43 million bytes. The eight exponent planes accounted for 11.30 million of those bytes, about 99% of the reduction.
+**Watch the sign column in the first two panels.** Before training, Zstandard saved 45.4% of the space used by the signs alone. At step 1,000 it saved just 4.6%. That single bit accounted for about 64% of the increase in compressed size between those two checkpoints.
 
-For a concrete example, look at **E7 in block 0 at step 1,000**. Every one of its 2,097,152 bits was zero. Imagine writing “repeat zero 2,097,152 times.” Zstandard stored that entire plane in just **26 bytes**, down from 262,144. The other 15 bits of each number could still vary.
+**The exponent bits account for most of the later recovery.** From step 32,000 to 143,000, the compressed data shrank by 11.43 million bytes. The eight exponent planes accounted for 11.30 million of those bytes, about 99% of the reduction.
 
-All five panels share a logarithmic colour scale. Ratios of 64× and above share the darkest shade. The [Pythia CSV](results/pythia_ratios.csv) retains all 1,920 ratios. Each percentage in the table uses the total bytes saved divided by the original bytes for the indicated blocks, including any planes that grew.
+For a concrete example, look at **E7 in block 0**. At both step 0 and step 1,000, every one of its 2,097,152 bits was zero. Imagine writing “repeat zero 2,097,152 times.” Zstandard stored that entire plane in just **26 bytes**, down from 262,144. The other 15 bits of each number could still vary.
+
+All six panels share a logarithmic colour scale. Ratios of 64× and above share the darkest shade. The [Pythia CSV](results/pythia_ratios.csv) retains all 2,304 ratios. Each percentage in the table uses the total bytes saved divided by the original bytes for the indicated blocks, including any planes that grew.
 
 ## GPT-2 method
 
@@ -115,8 +118,8 @@ The script downloads the pinned text archive and uses the pinned Hugging Face ch
 
 ### Pythia checkpoints
 
-Run `python pythia.py` in the same environment. The script loads one checkpoint at a time from the five pinned Hugging Face revisions, using `models/pythia-410m/<revision>/` if available locally. It writes `results/pythia_heatmap.png` and `results/pythia_ratios.csv`.
+Run `python pythia.py` in the same environment. The script loads one checkpoint at a time from the six pinned Hugging Face revisions, using `models/pythia-410m/<revision>/` if available locally. It writes `results/pythia_heatmap.png` and `results/pythia_ratios.csv`.
 
-Pythia uses its own tokenizer. We tokenize the same book opening once and reuse those IDs across all five checkpoints. Each run uses two independent 1,024-token passes and captures 1,024 values per token after each block, before final normalization. The BF16 transfer, packing, Zstandard level and reconstruction check are identical to the GPT-2 experiment. All 120 block outputs reconstructed exactly, and a second run produced an identical CSV.
+Pythia uses its own tokenizer. We tokenize the same book opening once with the step 1,000 tokenizer and reuse those IDs across all six checkpoints. Each run uses two independent 1,024-token passes and captures 1,024 values per token after each block, before final normalization. The BF16 transfer, packing, Zstandard level and reconstruction check are identical to the GPT-2 experiment. All 144 block outputs reconstructed exactly. A repeat run of step 0 matched all 384 measurements, and the five previously measured checkpoints reproduced their original CSV rows byte for byte.
 
 [MIT license](LICENSE)

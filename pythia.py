@@ -1,4 +1,4 @@
-"""Compare BF16 residual bit-planes across five checkpoints of Pythia-410M."""
+"""Compare BF16 residual bit-planes across six checkpoints of Pythia-410M."""
 
 import csv
 from pathlib import Path
@@ -12,6 +12,7 @@ from transformers import GPTNeoXModel
 from experiment import PLANES, RESULTS, capture, input_tokens, measure
 
 REVISIONS = {
+    0: "8bba10b3d3588a20deaaeacca9efc46a680ca91d",
     1000: "1091939841611a37efe2bdfdf2bfd4f7778b0b0c",
     32000: "e96fca70a425a39753c9f54a2cf74421606a33ac",
     64000: "37bf1f8c73edcdf706fa955c6fb4bf9927f88386",
@@ -25,23 +26,24 @@ def source(revision):
     return local if local.is_dir() else "EleutherAI/pythia-410m"
 
 
-def checkpoint(revision, tokens):
+def checkpoint(step, tokens):
+    revision = REVISIONS[step]
     model = GPTNeoXModel.from_pretrained(
         source(revision), revision=revision, dtype=torch.bfloat16, attn_implementation="eager"
     )
     residuals = capture(model, model.layers, tokens)
     if len(residuals) != 24:
         raise ValueError("Expected all 24 Pythia blocks")
-    if revision == REVISIONS[1000]:
+    if step in (0, 1000):
         words = residuals[0].view(torch.uint16).numpy()
-        print(f"Block 0 at step 1,000 has {np.count_nonzero(words & 0x4000):,} ones in E7.")
+        print(f"Block 0 at step {step:,} has {np.count_nonzero(words & 0x4000):,} ones in E7.")
     return [measure(residual, 1024) for residual in residuals]
 
 
 def plot(sizes):
     raw, compressed = sizes[..., 0], sizes[..., 1]
-    fig = Figure(figsize=(17, 8))
-    axes = fig.subplots(1, 5, sharey=True)
+    fig = Figure(figsize=(18, 8))
+    axes = fig.subplots(1, len(REVISIONS), sharey=True)
     fig.subplots_adjust(left=0.055, right=0.985, top=0.75, bottom=0.21, wspace=0.08)
     ink = "#122b46"
     fig.text(0.055, 0.93, "How Pythia-410M activation compression changes during training",
@@ -60,7 +62,8 @@ def plot(sizes):
         ax.tick_params(length=0, pad=5, labelsize=10, colors=ink)
         ax.set_frame_on(False)
         savings = 1 - compressed[i].sum() / raw[i].sum()
-        ax.set_title(f"Step {step:,}", pad=47, fontsize=15, weight="bold", color=ink)
+        title = "Step 0 (untrained)" if step == 0 else f"Step {step:,}"
+        ax.set_title(title, pad=47, fontsize=15, weight="bold", color=ink)
         ax.text(8, -1.7, f"{savings:.1%} saved overall", ha="center", fontsize=12, color=ink)
         for x, label in [(0.5, "S"), (5, "Exponent"), (12.5, "Mantissa")]:
             ax.text(x, -0.4, label, ha="center", fontsize=10, color=ink)
@@ -83,11 +86,12 @@ def plot(sizes):
 
 
 def main():
-    first = REVISIONS[1000]
-    tokens = input_tokens(source(first), first)
+    # Keep the original tokenizer fixed when adding the untrained baseline.
+    tokenizer_revision = REVISIONS[1000]
+    tokens = input_tokens(source(tokenizer_revision), tokenizer_revision)
     sizes = []
-    for step, revision in REVISIONS.items():
-        result = np.array(checkpoint(revision, tokens))
+    for step in REVISIONS:
+        result = np.array(checkpoint(step, tokens))
         sizes.append(result)
         raw, compressed = result.sum(axis=(0, 1))
         print(f"Step {step:,} verified 384 planes, {compressed:,} bytes, "
