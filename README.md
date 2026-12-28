@@ -2,7 +2,7 @@
 
 As GPT-2 reads text, each layer produces numbers called **activations**. Can we store those numbers in less space and still recover every bit exactly?
 
-[GPT-2 heatmap](#how-to-read-the-heatmap) · [Pythia steps 0–143,000](#how-compression-changes-during-training) · [Reproduce](#reproduce)
+[GPT-2 heatmap](#how-to-read-the-heatmap) · [Pythia steps 0–143,000](#how-compression-changes-during-training) · [Delta encoding](#delta-encoding) · [Reproduce](#reproduce)
 
 ## Start with the signs
 
@@ -93,6 +93,18 @@ For a concrete example, look at **E7 in block 0**. At both step 0 and step 1,000
 
 All six panels share a logarithmic colour scale. Ratios of 64× and above share the darkest shade. The [Pythia CSV](results/pythia_ratios.csv) retains all 2,304 ratios. Each percentage in the table uses the total bytes saved divided by the original bytes for the indicated blocks, including any planes that grew.
 
+## Delta encoding
+
+What if we store only what changed since the previous block? For each token and hidden dimension, we start with the value from block 0. To recover block 1, we apply the first change. We then use that recovered value to decode block 2, and so on.
+
+![Six Pythia delta heatmaps. Dark bands run down the high bits of the encoded differences. Savings rise from 26.2% to 33.5% at the final checkpoint.](results/pythia_delta_heatmap.png)
+
+**Start at step 32,000.** Storing each block independently saved 14.9% of the original space. Storing changes saved 35.1%, the largest improvement among the six checkpoints. At the final checkpoint, the compressed size fell from 70.84 to 63.82 MiB.
+
+**How to read the columns.** Row 0 uses the original BF16 bits. For rows 1–23, bit 15 tells us whether the sign flipped. Bits 14–0 record the change in the remaining 15 bits, read as an integer. We wrap that difference to 15 bits and use zigzag encoding, so small changes like 0, −1 and +1 become 0, 1 and 2. Their upper bits are all zero, which makes those planes easy to compress.
+
+Darker blue means a higher compression ratio for that plane. The two percentages above each panel compare total space saved across all 24 blocks, including block 0. We verified exact recovery of all 144 block outputs. [See all 2,304 measurements](results/pythia_delta_ratios.csv).
+
 ## GPT-2 method
 
 1. Start at “Alice was beginning” in [the NLTK Gutenberg edition](https://github.com/nltk/nltk_data/blob/5f09e470fe339e1a119dd174ca284129a3c7a5bb/packages/corpora/gutenberg.zip) of Lewis Carroll’s *Alice’s Adventures in Wonderland*. Keep the first 2,048 GPT-2 tokens without adding special tokens.
@@ -121,5 +133,7 @@ The script downloads the pinned text archive and uses the pinned Hugging Face ch
 Run `python pythia.py` in the same environment. The script loads one checkpoint at a time from the six pinned Hugging Face revisions, using `models/pythia-410m/<revision>/` if available locally. It writes `results/pythia_heatmap.png` and `results/pythia_ratios.csv`.
 
 Pythia uses its own tokenizer. We tokenize the same book opening once with the step 1,000 tokenizer and reuse those IDs across all six checkpoints. Each run uses two independent 1,024-token passes and captures 1,024 values per token after each block, before final normalization. The BF16 transfer, packing, Zstandard level and reconstruction check are identical to the GPT-2 experiment. All 144 block outputs reconstructed exactly. A repeat run of step 0 matched all 384 measurements, and the five previously measured checkpoints reproduced their original CSV rows byte for byte.
+
+Run `python delta.py` for the delta heatmap. It uses the same checkpoints and inputs, reads the comparison sizes from `results/pythia_ratios.csv`, and writes `results/pythia_delta_heatmap.png` and `results/pythia_delta_ratios.csv`.
 
 [MIT license](LICENSE)
